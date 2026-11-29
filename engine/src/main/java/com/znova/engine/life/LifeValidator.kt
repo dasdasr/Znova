@@ -3,17 +3,13 @@
 package com.znova.engine.life
 
 import com.znova.engine.core.UnlockId
-import com.znova.engine.rules.AddCard
 import com.znova.engine.rules.AllOf
 import com.znova.engine.rules.AnyOf
 import com.znova.engine.rules.Chance
 import com.znova.engine.rules.Condition
 import com.znova.engine.rules.Effect
-import com.znova.engine.rules.FlagOlderThan
 import com.znova.engine.rules.Not
-import com.znova.engine.rules.Schedule
 import com.znova.engine.rules.Sequence
-import com.znova.engine.rules.SetFlag
 import com.znova.engine.rules.SkillCheck
 import com.znova.engine.rules.When
 
@@ -37,39 +33,51 @@ internal class LifeValidator(private val c: LifeContent) {
         return errors
     }
 
-    // ---------- deep walkers ----------
-
-    private fun badEffect(e: Effect): String? =
-        when (e) {
-            is SetFlag -> "SetFlag counts in chapters (use MarkFlag)"
-            is Schedule -> "Schedule counts in chapters (use ScheduleIn)"
-            is AddCard -> "AddCard writes to a chapter and is lost (use Note)"
-            else -> null
-        }
 
     private fun walk(
         owner: String,
         e: Effect,
     ) {
-        badEffect(e)?.let { errors += "$owner: $it" }
+        e.referencedEvents
+            .filter { it !in c.events }
+            .forEach {
+                errors += "$owner references a non-existent life event ${it.id}"
+            }
+
         if (e is LifeEffect) {
-            e.refs.events.filter { it !in c.events }.forEach { errors += "$owner references a non-existent life event ${it.id}" }
+            e.refs.activities
+                .filter { it !in c.activities }
+                .forEach {
+                    errors += "$owner references a non-existent activity ${it.id}"
+                }
         }
+
         when (e) {
             is OpenOpportunity -> spec(owner, e.open)
-            is Sequence -> e.effects.forEach { walk(owner, it) }
+
+            is Sequence -> e.effects.forEach {
+                walk(owner, it)
+            }
+
             is When -> {
                 cond(owner, e.condition)
                 walk(owner, e.then)
-                e.otherwise?.let { walk(owner, it) }
+                e.otherwise?.let {
+                    walk(owner, it)
+                }
             }
+
             is Chance -> {
                 walk(owner, e.then)
-                e.otherwise?.let { walk(owner, it) }
+                e.otherwise?.let {
+                    walk(owner, it)
+                }
             }
+
             else -> Unit
         }
     }
+
 
     private fun effects(
         owner: String,
@@ -80,7 +88,6 @@ internal class LifeValidator(private val c: LifeContent) {
         owner: String,
         k: Condition,
     ) {
-        if (k is FlagOlderThan) errors += "$owner: FlagOlderThan counts in chapters (use FlagOlderThanMonths)"
         when (k) {
             is AllOf -> k.parts.forEach { cond(owner, it) }
             is AnyOf -> k.parts.forEach { cond(owner, it) }
@@ -122,8 +129,6 @@ internal class LifeValidator(private val c: LifeContent) {
         }
         if (s.ttlMonths != null && s.ttlMonths < 1) errors += "$owner: opportunity ttl must be positive"
     }
-
-    // ---------- definitions ----------
 
     private fun activity(a: LifeActivityDef) {
         val o = "activity ${a.id.id}"
@@ -185,6 +190,7 @@ internal class LifeValidator(private val c: LifeContent) {
                     errors += "$o: an offer may only use the reacting NPC's slot ${r.who.slot.id}"
                 }
             }
+
             is NpcAct.Raise -> if (act.event !in c.events) errors += "$o raises a non-existent event ${act.event.id}"
             is NpcAct.Apply -> effects(o, act.effects)
             NpcAct.Depart -> Unit

@@ -1,8 +1,8 @@
-package com.znova.ui.map
+package com.znova.presentation.ui.map
 
 import android.content.Context
 import android.util.Log
-import com.znova.presentation.ui.map.MapAssets
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -71,6 +71,7 @@ data class CityInfo(
     val position: LatLng,
 )
 
+@Immutable
 class MapData(
     /** Countries and minor territories combined into a single land source. */
     val landJson: String,
@@ -78,13 +79,26 @@ class MapData(
     val lakesJson: String,
     val riversJson: String,
     val citiesJson: String,
-    val wavesJson: String,
+    val wavesFarJson: String,
+    val wavesNearJson: String,
     val bordersJson: String?,
     val countries: Map<String, CountryInfo>,
     val cities: List<CityInfo>,
     val worldBox: GeoBox,
+    val countryFeatureJson: Map<String, String>,
+    val countryIndex: Map<String, PolygonIndex>,
 ) {
     val citiesById: Map<String, CityInfo> = cities.associateBy { it.id }
+
+    internal fun countryAt(lng: Double, lat: Double): CountryInfo? {
+        for ((id, idx) in countryIndex) {
+            val c = countries[id] ?: continue
+            val b = c.box
+            if (lng < b.west || lng > b.east || lat < b.south || lat > b.north) continue
+            if (idx.contains(lng, lat)) return c
+        }
+        return null
+    }
 }
 
 object MapDataLoader {
@@ -95,6 +109,7 @@ object MapDataLoader {
         withContext(Dispatchers.IO) {
             build(context, assets)
         }
+
 
     private suspend fun build(
         context: Context,
@@ -118,23 +133,37 @@ object MapDataLoader {
             val riversJson = read("rivers") ?: EMPTY_FC
             val citiesJson = read("cities") ?: EMPTY_FC
             val bordersJson = read("borders")
-            if (bordersJson == null) Log.w(TAG, "borders.geojson missing: run tools/build-map.ps1")
+
+            if (bordersJson == null) {
+                Log.w(TAG, "borders.geojson missing: run tools/build-map.ps1")
+            }
 
             val countryFeatures = JSONObject(countriesJson).getJSONArray("features")
             val minorFeatures = JSONObject(minorJson).getJSONArray("features")
 
             val countries = LinkedHashMap<String, CountryInfo>()
+            val featureJson = HashMap<String, String>()
+            val index = LinkedHashMap<String, PolygonIndex>()
+
             var world: GeoBox? = null
+
             for (i in 0 until countryFeatures.length()) {
                 val f = countryFeatures.getJSONObject(i)
                 val props = f.optJSONObject("properties") ?: continue
                 val id = props.optString("country_id", "")
+
                 if (id.isEmpty()) {
                     Log.w(TAG, "country feature #$i has no country_id, skipped")
                     continue
                 }
+
                 val box = boxOf(f.optJSONObject("geometry")) ?: continue
+
                 countries[id] = CountryInfo(id, props.optString("name", id), box)
+
+                featureJson[id] = f.toString()
+                index[id] = PolygonIndex.fromFeatures(JSONArray().put(f))
+
                 world = world?.union(box) ?: box
             }
 
@@ -147,23 +176,30 @@ object MapDataLoader {
 
             // Merge minor territories into the land source, preserving countries first.
             val merged = JSONArray()
-            for (i in 0 until countryFeatures.length()) merged.put(countryFeatures.get(i))
+
+            for (i in 0 until countryFeatures.length()) {
+                merged.put(countryFeatures.get(i))
+            }
+
             for (i in 0 until minorFeatures.length()) {
                 val f = minorFeatures.getJSONObject(i)
+
                 if (boxOf(f.optJSONObject("geometry")) == null) continue // empty geometry in the export
-                val props = f.optJSONObject("properties") ?: JSONObject().also { f.put("properties", it) }
+
+                val props = f.optJSONObject("properties")
+                    ?: JSONObject().also { f.put("properties", it) }
+
                 props.put("minor", true)
                 merged.put(f)
             }
-            val landJson = JSONObject().put("type", "FeatureCollection").put("features", merged).toString()
 
-            // Generate waves on open water, excluding land and lakes.
-            val wavesJson =
-                WaveGenerator.generate(
-                    box = world ?: assets.worldBox,
-                    land = PolygonIndex.fromFeatures(merged),
-                    lakes = PolygonIndex.fromFeatures(JSONObject(lakesJson).getJSONArray("features")),
-                )
+            val landJson = JSONObject()
+                .put("type", "FeatureCollection")
+                .put("features", merged)
+                .toString()
+
+            val wavesFar = read("waves_far") ?: EMPTY_FC
+            val wavesNear = read("waves_near") ?: EMPTY_FC
 
             // Resolve QGIS country names to IDs for city-country linking.
             val nameToId = countries.values.associate { it.name.lowercase() to it.id }
@@ -208,10 +244,13 @@ object MapDataLoader {
                 lakesJson = lakesJson,
                 riversJson = riversJson,
                 citiesJson = cityRoot.toString(),
-                wavesJson = wavesJson,
+                wavesFarJson = wavesFar,
+                wavesNearJson = wavesNear,
                 bordersJson = bordersJson,
                 countries = countries,
                 cities = cities,
+                countryFeatureJson = featureJson,
+                countryIndex = index,
                 worldBox = assets.worldBox,
             )
         }

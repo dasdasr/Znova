@@ -43,22 +43,6 @@ data class ChoiceDef(
     val failText: String? = null,
 )
 
-data class EventDef(
-    val id: EventId,
-    val tier: Tier,
-    val text: String,
-    val conditions: List<Condition> = emptyList(),
-    val weight: Double = 1.0,
-    val weightRules: List<WeightRule> = emptyList(),
-    val cooldownChapters: Int = 4,
-    val maxPerLife: Int = Int.MAX_VALUE,
-    val group: String? = null,
-    val onTrigger: List<Effect> = emptyList(),
-    val choices: List<ChoiceDef> = emptyList(),
-    val topics: Set<String> = emptySet(),
-    override val requiresUnlock: UnlockId? = null,
-) : Unlockable
-
 data class ActivityDef(
     val id: ActivityId,
     val label: String,

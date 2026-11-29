@@ -1,19 +1,24 @@
-package com.znova.ui.map
+package com.znova.presentation.ui.map
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,8 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -33,12 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.znova.engine.content.ContentPack
 import com.znova.engine.core.PlaceId
-import com.znova.original.OriginalPack
-import com.znova.presentation.ui.map.InfoSheet
-import com.znova.presentation.ui.map.MapAssets
+import com.znova.original.OriginalScenario
 import com.znova.presentation.ui.map.OriginalPresentation.mapUi
 import com.znova.presentation.ui.map.OriginalPresentation.theme
-import com.znova.presentation.ui.map.packPresentations
 
 @Composable
 fun MapScreen(
@@ -47,17 +51,21 @@ fun MapScreen(
 ) {
     val context = LocalContext.current.applicationContext
 
-    val packId = OriginalPack.id
+    val packId = OriginalScenario.id
     val presentation = packPresentations[packId]
     val mapAssets = presentation?.map
 
-    val contentPack =
-        remember {
-            OriginalPack.content()
-        }
+    val contentPack = remember {
+        OriginalScenario.content().pack
+    }
 
-    var data by remember { mutableStateOf<MapData?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var data by remember {
+        mutableStateOf<MapData?>(null)
+    }
+
+    var error by remember {
+        mutableStateOf<String?>(null)
+    }
 
     LaunchedEffect(context, packId, mapAssets) {
         if (mapAssets == null) {
@@ -67,8 +75,11 @@ fun MapScreen(
 
         runCatching {
             MapDataLoader.load(context, mapAssets)
-        }.onSuccess { data = it }
-            .onFailure { error = it.stackTraceToString() }
+        }.onSuccess {
+            data = it
+        }.onFailure {
+            error = it.stackTraceToString()
+        }
     }
 
     val loadedData = data
@@ -87,7 +98,9 @@ fun MapScreen(
                 Text(error.orEmpty())
 
             else ->
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
+                CircularProgressIndicator(
+                    Modifier.align(Alignment.Center)
+                )
         }
     }
 }
@@ -100,14 +113,17 @@ private fun MapContent(
     onBack: () -> Unit,
 ) {
     val state = remember { ZnovaMapState() }
-    var lastSelection by remember { mutableStateOf<MapSelection?>(null) }
-    LaunchedEffect(state.selection) { state.selection?.let { lastSelection = it } }
+    val selection = state.selection
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .border(2.dp, Ink),
-    ) {
+    val holder = remember { object { var last: MapSelection? = null } }
+    if (selection != null) holder.last = selection
+    val shown = holder.last
+
+    BackHandler(enabled = selection != null) { state.clearSelection() }
+
+    BoxWithConstraints(Modifier.fillMaxSize().border(2.dp, Ink)) {
+        val panelWidth = sheetWidthDp(maxWidth.value).dp
+
         ZnovaMap(
             data = data,
             palette = mapAssets.palette,
@@ -116,51 +132,49 @@ private fun MapContent(
         )
 
         Column(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp),
+            Modifier.align(Alignment.TopStart).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             StampButton("<", onBack)
             StampButton("+", { state.zoomBy(1.0) })
             StampButton("-", { state.zoomBy(-1.0) })
         }
+
         StampButton(
             "CITIES",
             { state.showAllCities = !state.showAllCities },
             active = state.showAllCities,
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp),
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
         )
 
         AnimatedVisibility(
-            visible = state.selection != null,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            visible = selection != null,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = slideInHorizontally { -it },
+            exit = slideOutHorizontally { -it },
         ) {
-            lastSelection?.let { selected ->
+            shown?.let { selected ->
                 InfoSheet(
-                    placeId =
-                        when (selected) {
-                            is MapSelection.Country -> PlaceId("country:${selected.info.id}")
-                            is MapSelection.City -> PlaceId("city:${selected.info.id}")
-                        },
+                    placeId = when (selected) {
+                        is MapSelection.Country -> PlaceId("country:${selected.info.id}")
+                        is MapSelection.City -> PlaceId("city:${selected.info.id}")
+                    },
                     content = content,
                     packTheme = theme,
                     packMapUi = mapUi,
+                    tint = Color(mapAssets.palette.color(selected.countryId)),
                     onPickPlace = { id ->
                         data.citiesById[id.id.removePrefix("city:")]?.let(state::selectCity)
                     },
                     onClose = state::clearSelection,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.width(panelWidth).fillMaxHeight(),
                 )
             }
         }
     }
 }
+
+private val KeyShape = CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
 
 @Composable
 internal fun StampButton(
@@ -171,10 +185,11 @@ internal fun StampButton(
 ) {
     Box(
         modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .drawBehind { drawRect(Ink, topLeft = Offset(0f, 4.dp.toPx())) }
+            .defaultMinSize(minWidth = 52.dp, minHeight = 52.dp)
+            .solidShadow(Ink, 4.dp, KeyShape)
+            .clip(KeyShape)
             .background(if (active) Ink else Paper)
-            .border(2.dp, Ink)
+            .border(3.dp, Ink, KeyShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -184,7 +199,7 @@ internal fun StampButton(
             color = if (active) Paper else Ink,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            fontSize = 18.sp,
         )
     }
 }

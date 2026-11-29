@@ -1,14 +1,15 @@
 package com.znova.engine.rules
 
 import com.znova.engine.content.ChoiceDef
-import com.znova.engine.content.EventDef
 import com.znova.engine.core.StatKey
+import com.znova.engine.life.LifeEventDef
 import com.znova.engine.state.LifeState
 
 interface GameModifier {
+
     fun eventWeight(
         state: LifeState,
-        event: EventDef,
+        def: LifeEventDef,
         weight: Double,
     ): Double = weight
 

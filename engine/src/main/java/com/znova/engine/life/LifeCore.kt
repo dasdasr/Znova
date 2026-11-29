@@ -2,6 +2,7 @@
 
 package com.znova.engine.life
 
+import com.znova.engine.content.ChoiceDef
 import com.znova.engine.content.isAvailable
 import com.znova.engine.core.ActivityId
 import com.znova.engine.core.NpcId
@@ -11,13 +12,16 @@ import com.znova.engine.rules.Bindings
 import com.znova.engine.rules.CheckMath
 import com.znova.engine.rules.CheckResult
 import com.znova.engine.rules.Effect
+import com.znova.engine.rules.EffectContext
+import com.znova.engine.rules.GameModifier
 import com.znova.engine.rules.SkillCheck
 import com.znova.engine.rules.TextRenderer
-import com.znova.engine.sim.GameEngine
 import com.znova.engine.state.LifeState
 import com.znova.engine.state.Npc
 import com.znova.engine.state.SeenRecord
 import com.znova.engine.state.Tier
+import com.znova.engine.state.TrackerState
+import com.znova.engine.state.endLife
 import com.znova.engine.state.mapCharacter
 import kotlin.math.abs
 
@@ -47,11 +51,7 @@ internal sealed interface InteractPlan {
 }
 
 /** Rules of the monthly life cycle. */
-internal class LifeCore(
-    val content: LifeContent,
-    val config: LifeConfig,
-    val legacy: GameEngine,
-) {
+internal class LifeCore(val content: LifeContent, val config: LifeConfig) {
     private val pack get() = content.pack
 
     fun render(
@@ -62,7 +62,7 @@ internal class LifeCore(
 
     fun slotsTotal(state: LifeState): Int {
         val base = config.slotsFor(state.character.ageYears)
-        return legacy.modifiersFor(state).fold(base) { acc, m -> m.activitySlots(state, acc) }
+        return modifiersFor(state).fold(base) { acc, m -> m.activitySlots(state, acc) }
     }
 
     fun slotsUsed(state: LifeState): Int = state.mon().pursuits.sumOf { it.slots }
@@ -74,7 +74,7 @@ internal class LifeCore(
         scene: Bindings,
     ): LifeState = state.mapMonthly { it.copy(scene = scene) }
 
-   fun runEffects(
+    fun runEffects(
         state: LifeState,
         effects: List<Effect>,
         rng: Rng,
@@ -82,9 +82,9 @@ internal class LifeCore(
     ): Pair<LifeState, Bindings> {
         val previous = state.scene()
         var s = withScene(state, previous + bindings)
-        s = legacy.applyAll(s, effects, rng, bindings)
+        s = applyAll(s, effects, rng, bindings)
         val scene = s.scene()
-        return legacy.vitals(withScene(s, previous)) to scene
+        return vitals(withScene(s, previous)) to scene
     }
 
     fun apply(
@@ -130,7 +130,7 @@ internal class LifeCore(
     ): Boolean =
         state.memoryWeight(npc.id, MemoryTypes.ABANDONED, config.memoryWindowMonths) >= config.refuseAbandonWeight
 
-   fun salience(
+    fun salience(
         state: LifeState,
         npc: Npc,
     ): Int {
@@ -143,7 +143,7 @@ internal class LifeCore(
         return abs(npc.attitude) + recent + inPursuit + inOffer
     }
 
-  fun pickParticipant(
+    fun pickParticipant(
         state: LifeState,
         req: ParticipantReq,
         taken: Collection<NpcId>,
@@ -152,7 +152,31 @@ internal class LifeCore(
             .filter { it.id !in taken && fits(state, it, req) }
             .maxWithOrNull(compareBy { salience(state, it) })
 
-   fun bindRoles(
+    fun completePursuit(
+        state: LifeState,
+        rng: Rng,
+        p: Pursuit,
+        def: LifeActivityDef,
+    ): LifeState {
+        val month = state.mon().month
+        val bonus = memoryBonus(state, p.participants)
+        val result = def.base.check?.let { resolveCheck(state, rng, it, p.participants, bonus) }
+        val success = result?.success ?: true
+        val effects = if (success) def.base.onSuccess else def.base.onFailure
+        val text = if (success) def.base.resultText else (def.base.failText ?: def.base.resultText)
+        var s = state.mapMonthly { m -> m.copy(pursuits = m.pursuits.filter { it.uid != p.uid }) }
+        s = markSeen(s, "done:${def.id.id}")
+        val type = if (success) MemoryTypes.SHARED_SUCCESS else MemoryTypes.SHARED_FAILURE
+        for (id in p.participants.slots.values) s = s.remember(MemoryEntry(id, type, month, def.id.id))
+        s = apply(s, effects, rng, p.participants)
+        if (s.ending != null) return s
+        val kind = if (success) "pursuit.success" else "pursuit.failure"
+        s = s.withFeed(FeedEntry(month, def.base.resultTier, render(text, s, p.participants), def.id.id, kind, result))
+        if (success) s = apply(s, def.opens.map { OpenOpportunity(it) }, rng, p.participants)
+        return s
+    }
+
+    fun bindRoles(
         state: LifeState,
         reqs: List<ParticipantReq>,
         preset: Bindings,
@@ -175,7 +199,7 @@ internal class LifeCore(
     fun hasUsableChoice(
         scene: LifeState,
         e: LifeEventDef,
-    ): Boolean = e.choices.isEmpty() || e.choices.any { legacy.isVisible(scene, it) && legacy.isEnabled(scene, it) }
+    ): Boolean = e.choices.isEmpty() || e.choices.any { isVisible(scene, it) && isEnabled(scene, it) }
 
     fun eventEligible(
         state: LifeState,
@@ -185,7 +209,7 @@ internal class LifeCore(
         if (!e.isAvailable(state.unlocks)) return false
         val rec = state.seen[e.id.id]
         val month = state.mon().month
-        if (rec != null && (month - rec.lastChapter <= e.cooldownMonths || rec.count >= e.maxPerLife)) return false
+        if (rec != null && (month - rec.lastMonth <= e.cooldownMonths || rec.count >= e.maxPerLife)) return false
         val scene = withScene(state, b)
         return e.conditions.all { it.test(scene) } && hasUsableChoice(scene, e)
     }
@@ -197,9 +221,17 @@ internal class LifeCore(
     ): Double {
         val scene = withScene(state, b)
         var w = e.weight
-        for (r in e.weightRules) if (r.condition.test(scene)) w *= r.multiplier
-        val legacyDef = e.asLegacy()
-        for (m in legacy.modifiersFor(scene)) w = m.eventWeight(scene, legacyDef, w)
+
+        for (rule in e.weightRules) {
+            if (rule.condition.test(scene)) {
+                w *= rule.multiplier
+            }
+        }
+
+        for (modifier in modifiersFor(scene)) {
+            w = modifier.eventWeight(scene, e, w)
+        }
+
         return w
     }
 
@@ -223,7 +255,7 @@ internal class LifeCore(
         memory: Int,
     ): CheckResult {
         val scene = withScene(state, b)
-        val extra = legacy.modifiersFor(scene).sumOf { it.checkBonus(scene, check) } + memory
+        val extra = modifiersFor(scene).sumOf { it.checkBonus(scene, check) } + memory
         return CheckMath.resolve(check, scene, extra, rng)
     }
 
@@ -238,7 +270,7 @@ internal class LifeCore(
         val parts = check.bonuses.mapIndexedNotNull { i, bonus ->
             if (bonus.condition.test(scene)) BonusPart("bonus#$i", bonus.bonus) else null
         }
-        val modifiers = legacy.modifiersFor(scene).sumOf { it.checkBonus(scene, check) }
+        val modifiers = modifiersFor(scene).sumOf { it.checkBonus(scene, check) }
         val level = scene.character.skill(check.skill)
         val total = level + parts.sumOf { it.amount } + modifiers + memory
         return ChanceBreakdown(
@@ -263,6 +295,7 @@ internal class LifeCore(
         return when {
             opportunityUid != null && (opp == null || opp.activity != def.id) ->
                 Planning.No(Reject.UNKNOWN_OPPORTUNITY)
+
             opp == null && !def.initiative -> Planning.No(Reject.NOT_AVAILABLE)
             !def.base.isAvailable(state.unlocks) -> Planning.No(Reject.NOT_AVAILABLE)
             m.pursuits.any { it.activity == def.id } -> Planning.No(Reject.ALREADY_RUNNING)
@@ -318,7 +351,7 @@ internal class LifeCore(
         val scene = withScene(state, b)
         return when {
             !def.base.conditions.all { it.test(scene) } -> Planning.No(Reject.CONDITIONS_NOT_MET)
-            state.character.money < def.base.moneyCost -> Planning.No(Reject.NOT_ENOUGH_MONEY)
+            def.base.moneyCost > 0 && state.character.money < def.base.moneyCost -> Planning.No(Reject.NOT_ENOUGH_MONEY)
             else -> Planning.Ok(StartPlan(def, opp, b))
         }
     }
@@ -362,7 +395,7 @@ internal class LifeCore(
         )
     }
 
-   fun leavePursuit(
+    fun leavePursuit(
         state: LifeState,
         rng: Rng,
         pursuit: Pursuit,
@@ -402,7 +435,7 @@ internal class LifeCore(
         return if (o.onLost == LossRule.END) null else o.copy(participant = null, slot = null)
     }
 
-   fun reviveDecision(
+    fun reviveDecision(
         state: LifeState,
         d: PendingDecision,
     ): PendingDecision? {
@@ -419,16 +452,18 @@ internal class LifeCore(
                 val valid = e.stillValid.all { it.test(scene) } && hasUsableChoice(scene, e)
                 return if (valid) d.copy(bindings = b) else null
             }
+
             DecisionKind.OVERFLOW -> {
                 val offer = d.offer ?: return null
                 val fixed = fixOpportunity(state, offer) ?: return null
                 return d.copy(offer = fixed)
             }
+
             DecisionKind.SACRIFICE -> return if (slotsUsed(state) > slotsTotal(state)) d else null
         }
     }
 
-   fun pruneQueue(state: LifeState): LifeState {
+    fun pruneQueue(state: LifeState): LifeState {
         var s = state
         while (true) {
             val head = s.mon().pending.firstOrNull() ?: return s
@@ -459,4 +494,66 @@ internal class LifeCore(
         } ?: return InteractPlan.No(Reject.NOT_AVAILABLE)
         return InteractPlan.Ok(def, b, key)
     }
+
+    internal fun modifiersFor(state: LifeState): List<GameModifier> =
+        state.legacies
+            .mapNotNull { pack.legacies[it] }
+            .flatMap { it.gameModifiers } +
+            pack.pathOf(state.world.placeId)
+                .reversed()
+                .flatMap { it.gameModifiers }
+
+    internal fun applyAll(
+        state: LifeState,
+        effects: List<Effect>,
+        rng: Rng,
+        bindings: Bindings = Bindings.EMPTY,
+    ): LifeState {
+        val ctx = EffectContext(rng, pack, modifiersFor(state), bindings)
+        var s = state
+        for (e in effects) {
+            if (s.ending != null) break
+            s = e.apply(s, ctx)
+        }
+        return s
+    }
+
+    internal fun vitals(s: LifeState): LifeState =
+        if (
+            s.ending == null &&
+            s.character.stat(pack.schema.vitalStat) <= 0
+        ) {
+            s.endLife(pack.schema.vitalDeathCause)
+        } else {
+            s
+        }
+
+    internal fun updateTrackers(s: LifeState): LifeState {
+        if (pack.trackers.isEmpty()) return s
+
+        val updated = pack.trackers.values.associate { tracker ->
+            val prev = s.trackers[tracker.id] ?: TrackerState()
+            val on = tracker.condition.test(s)
+            val current = if (on) prev.current + 1 else 0
+
+            tracker.id to TrackerState(
+                current = current,
+                best = maxOf(prev.best, current),
+                total = prev.total + if (on) 1 else 0,
+            )
+        }
+
+        return s.copy(trackers = updated)
+    }
+
+    internal fun isVisible(
+        s: LifeState,
+        c: ChoiceDef,
+    ): Boolean = modifiersFor(s).fold(c.visibleWhen.all { it.test(s) }) { acc, m -> m.choiceVisible(s, c, acc) }
+
+    internal fun isEnabled(
+        s: LifeState,
+        c: ChoiceDef,
+    ): Boolean = modifiersFor(s).fold(c.enabledWhen.all { it.test(s) }) { acc, m -> m.choiceEnabled(s, c, acc) }
+
 }

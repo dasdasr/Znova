@@ -16,8 +16,6 @@ import com.znova.engine.world.WorldSchema
 class ContentPack internal constructor(
     val packId: String,
     val schema: WorldSchema,
-    val events: Map<EventId, EventDef>,
-    val activities: Map<ActivityId, ActivityDef>,
     val thoughts: Map<String, ThoughtDef>,
     val places: Map<PlaceId, PlaceDef>,
     val origins: Map<OriginId, OriginDef>,
@@ -28,7 +26,6 @@ class ContentPack internal constructor(
     val foci: Map<FocusId, FocusDef>,
     val observerNotes: Map<String, ObserverNoteDef>,
     val titles: List<TitleDef>,
-    val upkeep: List<Effect>,
 ) {
     fun pathOf(id: PlaceId): List<PlaceDef> =
         generateSequence(places[id]) { place ->
@@ -66,18 +63,6 @@ class ContentPack internal constructor(
     fun validate(): List<String> {
         val errors = mutableListOf<String>()
 
-        fun check(
-            owner: String,
-            effects: List<Effect>,
-        ) {
-            effects
-                .flatMap { it.referencedEvents }
-                .filter { it !in events }
-                .forEach {
-                    errors += "$owner references a non-existent event ${it.id}"
-                }
-        }
-
         fun unlockRef(
             owner: String,
             id: UnlockId?,
@@ -87,45 +72,11 @@ class ContentPack internal constructor(
             }
         }
 
-        events.values.forEach { e ->
-            check("event ${e.id.id}", e.onTrigger)
-            unlockRef("event ${e.id.id}", e.requiresUnlock)
-
-            e.choices.forEach {
-                check("event ${e.id.id}/${it.id.id}", it.onSuccess + it.onFailure)
-            }
-
-            if (e.choices.isNotEmpty() &&
-                e.choices.none { it.visibleWhen.isEmpty() && it.enabledWhen.isEmpty() }
-            ) {
-                errors += "event ${e.id.id}: no unconditional choice (player may get stuck)"
-            }
-
-            if (e.choices
-                    .map { it.id }
-                    .toSet()
-                    .size != e.choices.size
-            ) {
-                errors += "event ${e.id.id}: duplicate choice IDs"
-            }
-        }
-
-        activities.values.forEach {
-            check("activity ${it.id.id}", it.onSuccess + it.onFailure)
-            unlockRef("activity ${it.id.id}", it.requiresUnlock)
-        }
-
-        thoughts.values.forEach {
-            check("thought ${it.id}", it.effects)
-        }
-
         legacies.values.forEach {
-            check("legacy ${it.id.id}", it.onStart)
             unlockRef("legacy ${it.id.id}", it.requiresUnlock)
         }
 
         places.values.forEach { p ->
-            check("place ${p.id.id}", p.onStart)
             unlockRef("place ${p.id.id}", p.requiresUnlock)
 
             if (p.parent != null && p.parent !in places) {
@@ -143,7 +94,6 @@ class ContentPack internal constructor(
         }
 
         origins.values.forEach {
-            check("origin ${it.id.id}", it.effects)
             unlockRef("origin ${it.id.id}", it.requiresUnlock)
         }
 
@@ -160,8 +110,6 @@ class ContentPack internal constructor(
                 unlockRef("achievement ${a.id.id}", it)
             }
         }
-
-        check("upkeep", upkeep)
 
         if (places.values.none { it.startable }) {
             errors += "No start places are registered"
@@ -183,8 +131,6 @@ class ContentBuilder(
     val packId: String,
     val schema: WorldSchema,
 ) {
-    private val events = LinkedHashMap<EventId, EventDef>()
-    private val activities = LinkedHashMap<ActivityId, ActivityDef>()
     private val thoughts = LinkedHashMap<String, ThoughtDef>()
     private val places = LinkedHashMap<PlaceId, PlaceDef>()
     private val origins = LinkedHashMap<OriginId, OriginDef>()
@@ -206,16 +152,6 @@ class ContentBuilder(
             "Duplicate $what: $key"
         }
     }
-
-    fun event(e: EventDef) =
-        apply {
-            events.addUnique(e.id, e, "event")
-        }
-
-    fun activity(a: ActivityDef) =
-        apply {
-            activities.addUnique(a.id, a, "activity")
-        }
 
     fun thought(t: ThoughtDef) =
         apply {
@@ -281,8 +217,6 @@ class ContentBuilder(
         ContentPack(
             packId = packId,
             schema = schema,
-            events = events,
-            activities = activities,
             thoughts = thoughts,
             places = places,
             origins = origins,
@@ -293,7 +227,6 @@ class ContentBuilder(
             foci = foci,
             observerNotes = observerNotes,
             titles = titles.sortedByDescending { it.priority },
-            upkeep = upkeep.toList(),
         )
 }
 

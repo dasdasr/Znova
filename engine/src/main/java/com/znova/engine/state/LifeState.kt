@@ -24,8 +24,6 @@ private const val MONTHS_PER_YEAR = 12
 
 enum class Tier { MAJOR, MEDIUM, MINOR }
 
-enum class Phase { DECISIONS, ACTIVITIES, CLOSED }
-
 data class Character(
     val name: String,
     val ageMonths: Int,
@@ -81,38 +79,13 @@ data class Npc(
     val alive: Boolean = true,
 )
 
-data class Scheduled(
-    val event: EventId,
-    val dueChapter: Int,
-)
-
-data class SeenRecord(
-    val count: Int,
-    val lastChapter: Int,
-)
-
-data class Card(
-    val tier: Tier,
-    val text: String,
-    val source: String? = null,
-    val voice: SkillKey? = null,
-    val check: CheckResult? = null,
-    val observer: Boolean = false,
-)
+data class SeenRecord(val count: Int, val lastMonth: Int)
 
 data class ChronicleEntry(
-    val chapter: Int,
+    val month: Int,
     val ageYears: Int,
     val tier: Tier,
     val text: String,
-)
-
-data class ChapterState(
-    val index: Int,
-    val lengthMonths: Int,
-    val phase: Phase,
-    val cards: List<Card> = emptyList(),
-    val pending: List<EventId> = emptyList(),
 )
 
 data class TrackerState(
@@ -124,7 +97,7 @@ data class TrackerState(
 data class LifeEnding(
     val cause: String,
     val ageMonths: Int,
-    val chapter: Int,
+    val month: Int,
 )
 
 data class LifeState(
@@ -142,13 +115,13 @@ data class LifeState(
     val focus: FocusId? = null,
     val trackers: Map<TrackerId, TrackerState> = emptyMap(),
     val seen: Map<String, SeenRecord> = emptyMap(),
-    val scheduled: List<Scheduled> = emptyList(),
     val chronicle: List<ChronicleEntry> = emptyList(),
     val pastLives: List<LifeSummary> = emptyList(),
-    val chapterState: ChapterState? = null,
     val ending: LifeEnding? = null,
     val monthly: MonthlyState? = null,
 ) {
+    val monthIndex: Int get() = monthly?.month ?: 0
+
     val currentDate: WorldDate
         get() {
             val totalMonths = world.startDate.month - 1 + worldMonthsElapsed
@@ -165,24 +138,11 @@ data class LifeState(
     val currentMonth: Int
         get() = currentDate.month
 
-    val currentChapter: Int
-        get() = chapterState?.index ?: chapter
-
     fun seenCount(eventId: String): Int = seen[eventId]?.count ?: 0
 }
 
 internal inline fun LifeState.mapCharacter(f: (Character) -> Character): LifeState = copy(character = f(character))
 
 internal fun LifeState.endLife(cause: String): LifeState =
-    if (ending != null) {
-        this
-    } else {
-        copy(
-            ending =
-                LifeEnding(
-                    cause,
-                    character.ageMonths,
-                    currentChapter,
-                ),
-        )
-    }
+    if (ending != null) this
+    else copy(ending = LifeEnding(cause, character.ageMonths, monthIndex))

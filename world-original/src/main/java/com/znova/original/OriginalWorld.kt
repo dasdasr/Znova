@@ -3,7 +3,9 @@ package com.znova.original
 import com.znova.engine.content.ContentBuilder
 import com.znova.engine.content.ContentModule
 import com.znova.engine.content.NamePool
+import com.znova.engine.content.OriginDef
 import com.znova.engine.content.PlaceDef
+import com.znova.engine.core.OriginId
 import com.znova.engine.core.PlaceId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -124,6 +126,14 @@ object OriginalWorld : ContentModule {
                 ),
             )
         }
+
+        builder.origin(
+            OriginDef(
+                id = OriginId("local"),
+                name = "Local",
+                description = "Born and raised in this country.",
+            ),
+        )
     }
 
     private fun loadWorldData(): JsonObject {

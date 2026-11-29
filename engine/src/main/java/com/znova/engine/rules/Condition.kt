@@ -100,11 +100,21 @@ data class HasFlag(
 
 data class FlagOlderThan(
     val flag: FlagKey,
-    val chapters: Int,
+    val months: Int,
 ) : Condition {
     override fun test(state: LifeState): Boolean {
         val set = state.character.flags[flag] ?: return false
-        return state.currentChapter - set >= chapters
+        return state.monthIndex - set >= months
+    }
+}
+
+data class FlagOlderThanMonths(
+    val flag: FlagKey,
+    val months: Int,
+) : Condition {
+    override fun test(state: LifeState): Boolean {
+        val markedAt = state.character.flags[flag] ?: return false
+        return state.monthIndex - markedAt >= months
     }
 }
 

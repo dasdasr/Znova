@@ -1,11 +1,9 @@
-package com.znova.ui.map
+package com.znova.presentation.ui.map
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import kotlin.math.cos
-import kotlin.math.sin
 
 private const val INK = 0xFF2B2118.toInt()
 private const val PAPER = 0xFFF4E9CD.toInt()

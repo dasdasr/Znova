@@ -1,8 +1,8 @@
 package com.znova.di
 
-import com.znova.engine.sim.GameEngine
-import com.znova.engine.world.PackRegistry
-import com.znova.original.OriginalPack
+import com.znova.engine.life.LifeSimEngine
+import com.znova.engine.world.ScenarioRegistry
+import com.znova.original.OriginalScenario
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -14,9 +14,9 @@ import javax.inject.Singleton
 object EngineModule {
     @Provides
     @Singleton
-    fun providePackRegistry(): PackRegistry = PackRegistry(listOf(OriginalPack))
+    fun provideScenarioRegistry(): ScenarioRegistry = ScenarioRegistry(listOf(OriginalScenario))
 
     @Provides
     @Singleton
-    fun provideGameEngine(registry: PackRegistry): GameEngine = registry[OriginalPack.id].engine()
+    fun provideEngine(registry: ScenarioRegistry): LifeSimEngine = registry[OriginalScenario.id].engine()
 }

@@ -87,9 +87,15 @@ class LifeSimEngineTest {
         assertEquals(60, s.character.money)
         assertEquals(listOf("Anya", "Boris", "Mr. Volkov"), s.npcs.map { it.name })
         assertEquals(0, s.mon().month)
-        assertTrue(s.chronicle.single().chapter < 0)
+        assertTrue(s.chronicle.single().month < 0)
         val random = quiet.start(LifeSetup(seed = 3, scenario = "city_youth"))
         assertTrue(random.character.ageYears in 14..25)
+    }
+
+    @Test
+    fun `a free activity can start while in debt`() {
+        val s = fresh().let { it.copy(character = it.character.copy(money = -80)) }
+        quiet.ok(s, PlayerCommand.Start(Act.REST_HOME))
     }
 
     @Test

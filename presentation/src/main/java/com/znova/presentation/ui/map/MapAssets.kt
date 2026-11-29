@@ -1,14 +1,16 @@
 package com.znova.presentation.ui.map
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import com.znova.ui.map.GeoBox
 
+@Immutable
 data class MapAssets(
     val dir: String,
     val worldBox: GeoBox,
     val palette: MapPalette,
 )
 
+@Immutable
 data class MapPalette(
     val colors: List<Long>,
     val overrides: Map<String, Long> = emptyMap(),

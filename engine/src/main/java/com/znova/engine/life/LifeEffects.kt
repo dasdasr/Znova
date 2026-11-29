@@ -4,7 +4,6 @@ package com.znova.engine.life
 
 import com.znova.engine.core.ActivityId
 import com.znova.engine.core.EventId
-import com.znova.engine.core.FlagKey
 import com.znova.engine.core.NpcId
 import com.znova.engine.core.RoleKey
 import com.znova.engine.core.TagKey
@@ -14,11 +13,9 @@ import com.znova.engine.rules.Effect
 import com.znova.engine.rules.EffectContext
 import com.znova.engine.rules.TextRenderer
 import com.znova.engine.rules.resolve
-import com.znova.engine.state.Card
 import com.znova.engine.state.LifeState
 import com.znova.engine.state.Npc
 import com.znova.engine.state.Tier
-import com.znova.engine.state.mapCharacter
 
 internal fun LifeState.npcAt(slot: RoleKey): Npc? = scene().resolve(this, slot)
 
@@ -32,7 +29,8 @@ data class NpcAttitudeBetween(
     val min: Int = -10,
     val max: Int = 10,
 ) : Condition {
-    override fun test(state: LifeState): Boolean = state.npcAt(slot)?.let { it.alive && it.attitude in min..max } == true
+    override fun test(state: LifeState): Boolean =
+        state.npcAt(slot)?.let { it.alive && it.attitude in min..max } == true
 }
 
 data class NpcPresent(val slot: RoleKey) : Condition {
@@ -56,16 +54,6 @@ data class NpcRemembers(
         if (state.monthly == null) return false
         val id = if (slot == null) null else (state.npcAt(slot) ?: return false).id
         return state.memoryWeight(id, type, withinMonths) >= minWeight
-    }
-}
-
-data class FlagOlderThanMonths(
-    val flag: FlagKey,
-    val months: Int,
-) : Condition {
-    override fun test(state: LifeState): Boolean {
-        val set = state.character.flags[flag] ?: return false
-        return (state.monthly?.month ?: return false) - set >= months
     }
 }
 
@@ -109,48 +97,11 @@ interface LifeEffect : Effect {
     val refs: LifeRefs get() = LifeRefs.NONE
 }
 
-data class Note(
-    val tier: Tier,
-    val text: String,
-) : LifeEffect {
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ): LifeState {
+data class Note(val tier: Tier, val text: String) : LifeEffect {
+    override fun apply(state: LifeState, ctx: EffectContext): LifeState {
+        if (state.monthly == null) return state
         val rendered = TextRenderer.render(text, state, ctx.content, ctx.bindings)
-        val cs = state.chapterState
-        return when {
-            cs != null -> state.copy(chapterState = cs.copy(cards = cs.cards + Card(tier, rendered)))
-            state.monthly != null -> state.withFeed(FeedEntry(state.mon().month, tier, rendered, "note"))
-            else -> state
-        }
-    }
-}
-
-data class MarkFlag(val flag: FlagKey) : LifeEffect {
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ): LifeState =
-        state.mapCharacter { it.copy(flags = it.flags + (flag to (state.monthly?.month ?: state.currentChapter))) }
-}
-
-data class ScheduleIn(
-    val event: EventId,
-    val delayMonths: Int = 1,
-    val policy: MissedPolicy = MissedPolicy.CANCEL,
-    val postponeLimit: Int = 3,
-) : LifeEffect {
-    override val refs get() = LifeRefs(events = setOf(event))
-
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ): LifeState {
-        val b = state.scene() + ctx.bindings
-        return state.mapMonthly {
-            it.copy(scheduled = it.scheduled + ScheduledEvent(event, it.month + delayMonths, b, policy, postponeLimit))
-        }
+        return state.withFeed(FeedEntry(state.mon().month, tier, rendered, "note"))
     }
 }
 

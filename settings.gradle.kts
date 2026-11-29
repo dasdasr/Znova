@@ -24,6 +24,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io")
     }
 }
 
@@ -31,7 +32,12 @@ rootProject.name = "Znova"
 
 include(":app")
 include(":engine")
-include(":content")
 include(":data")
 include(":presentation")
 include(":world-original")
+include(":story")
+include(":story-cli")
+include(":sim-core")
+include(":pack-znova")
+include(":pack-naruto")
+include(":sim-cli")

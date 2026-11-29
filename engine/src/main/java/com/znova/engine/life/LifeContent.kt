@@ -3,7 +3,6 @@ package com.znova.engine.life
 import com.znova.engine.content.ActivityDef
 import com.znova.engine.content.ChoiceDef
 import com.znova.engine.content.ContentPack
-import com.znova.engine.content.EventDef
 import com.znova.engine.content.Unlockable
 import com.znova.engine.content.WeightRule
 import com.znova.engine.core.ActivityId
@@ -94,18 +93,7 @@ data class LifeEventDef(
     val onParticipantLost: LossRule = LossRule.END,
     val topics: Set<String> = emptySet(),
     override val requiresUnlock: UnlockId? = null,
-) : Unlockable {
-    fun asLegacy(): EventDef =
-        EventDef(
-            id = id,
-            tier = tier,
-            text = text,
-            weight = weight,
-            group = group,
-            topics = topics,
-            requiresUnlock = requiresUnlock,
-        )
-}
+) : Unlockable
 
 /** Source of found opportunities. Only COMMON and UNCOMMON: important ones come from events and chains. */
 data class OpportunityGen(

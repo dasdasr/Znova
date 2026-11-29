@@ -1,13 +1,10 @@
-package com.znova.ui.map
+package com.znova.presentation.ui.map
 
 import android.graphics.Bitmap
 import android.graphics.RectF
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,37 +14,27 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.znova.presentation.ui.map.MapPalette
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
@@ -66,6 +53,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import kotlin.collections.iterator
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.ln
@@ -80,7 +68,13 @@ internal val Ink = Color(0xFF2B2118)
 internal val Paper = Color(0xFFF4E9CD)
 internal val Red = Color(0xFFB23A30)
 
-const val SHEET_FRACTION = 0.45f
+/**
+ * Width of the left dossier panel.
+ * The map camera is centered in the remaining right area.
+ */
+internal fun sheetWidthDp(totalWidthDp: Float): Float =
+    (totalWidthDp * 0.42f).coerceIn(360f, 480f)
+
 private const val LAND_FILL = "land-fill"
 private val CITY_LAYERS = arrayOf("cities-capital", "cities-major", "cities-minor")
 
@@ -212,12 +206,7 @@ fun ZnovaMap(
                 if (city != null) {
                     state.selectCity(city)
                 } else {
-                    val country =
-                        map
-                            .queryRenderedFeatures(p, LAND_FILL)
-                            .firstOrNull()
-                            ?.getStringProperty("country_id")
-                            ?.let { data.countries[it] }
+                    val country = data.countryAt(latLng.longitude, latLng.latitude)
                     if (country != null) state.selectCountry(country) else state.clearSelection()
                 }
                 true
@@ -233,78 +222,91 @@ fun ZnovaMap(
         map.moveCamera(CameraUpdateFactory.newLatLngZoom(data.worldBox.center, minZoom))
     }
 
-    LaunchedEffect(style, state.selection, state.showAllCities) {
+    LaunchedEffect(style) {
         val s = style ?: return@LaunchedEffect
-        val countryId = state.selection.countryId
-        val selected = Expression.eq(Expression.get("country_id"), Expression.literal(countryId ?: ""))
-        listOf(
-            "sel-fill",
-            "sel-band",
-            "sel-inner",
-            "sel-line",
-            "country-label",
-        ).forEach { s.setFilter(it, selected) }
 
-        val color = palette.color(countryId).toInt()
+        launch {
+            snapshotFlow { state.selection.countryId }
+                .distinctUntilChanged()
+                .collect { id -> s.applyCountryHighlight(data, palette, id) }
+        }
+        launch {
+            snapshotFlow { (state.selection as? MapSelection.City)?.info?.id }
+                .distinctUntilChanged()
+                .collect { id ->
+                    s.setFilter(
+                        "city-selected",
+                        Expression.eq(Expression.get("city_id"), Expression.literal(id ?: "")),
+                    )
+                }
+        }
+        launch {
+            snapshotFlow { state.selection.countryId to state.showAllCities }
+                .distinctUntilChanged()
+                .collect { (id, all) -> s.applyCityScope(id, all) }
+        }
+    }
 
-        s.getLayer("sel-fill")?.setProperties(
-            PropertyFactory.fillColor(color),
-            PropertyFactory.fillOpacity(0.2f),
-        )
-        s.getLayer("sel-band")?.setProperties(
-            PropertyFactory.lineColor(color),
-        )
-        s.getLayer("sel-line")?.setProperties(
-            PropertyFactory.lineColor(color),
-        )
+    LaunchedEffect(Unit) {
+        snapshotFlow { state.focusRequest }.drop(1).collect {
+            val map = state.map ?: return@collect
+            if (mapSize == IntSize.Zero) return@collect
 
-        val cityId = (state.selection as? MapSelection.City)?.info?.id ?: ""
-        s.setFilter(
-            "city-selected",
-            Expression.eq(
-                Expression.get("city_id"),
-                Expression.literal(cityId),
-            ),
-        )
+            withFrameNanos { }
 
-        val scope: Expression? =
-            when {
-                state.showAllCities -> Expression.literal(true)
-                countryId != null -> Expression.eq(Expression.get("country_id"), Expression.literal(countryId))
-                else -> null
-            }
-        val typeFilters =
-            mapOf(
-                "cities-capital" to Expression.eq(Expression.get("type"), Expression.literal("capital")),
-                "cities-major" to Expression.eq(Expression.get("type"), Expression.literal("major_city")),
-                "cities-minor" to
-                    Expression.all(
-                        Expression.neq(Expression.get("type"), Expression.literal("capital")),
-                        Expression.neq(Expression.get("type"), Expression.literal("major_city")),
-                    ),
-            )
-        for ((layerId, typeFilter) in typeFilters) {
-            if (scope == null) {
-                s.getLayer(layerId)?.setProperties(PropertyFactory.visibility(Property.NONE))
-            } else {
-                s.setFilter(layerId, Expression.all(typeFilter, scope))
-                s.getLayer(layerId)?.setProperties(PropertyFactory.visibility(Property.VISIBLE))
+            map.setLatLngBoundsForCameraTarget(null)
+
+            val insetPx =
+                (sheetWidthDp(mapSize.width / density) * density).roundToInt()
+
+            when (val sel = state.selection) {
+                is MapSelection.Country ->
+                    fitCountry(map, sel.info, insetPx, mapSize, density)
+
+                is MapSelection.City ->
+                    flyToCity(map, sel.info, insetPx)
+
+                null -> Unit
             }
         }
     }
 
-    LaunchedEffect(state.focusRequest) {
-        val map = state.map ?: return@LaunchedEffect
-        if (mapSize == IntSize.Zero) return@LaunchedEffect
-        val sheetPx = (mapSize.height * SHEET_FRACTION).roundToInt()
-        when (val sel = state.selection) {
-            is MapSelection.Country -> fitCountry(map, sel.info, data.worldBox, mapSize, density, sheetPx)
-            is MapSelection.City -> flyToCity(map, sel.info, data.worldBox, mapSize, density, sheetPx)
-            null -> Unit
-        }
+    LaunchedEffect(style) {
+        if (style == null) return@LaunchedEffect
+        snapshotFlow { state.selection == null }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { closed ->
+                val map = state.map ?: return@collect
+                if (closed) {
+                    map.animateCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder(map.cameraPosition)
+                                .padding(0.0, 0.0, 0.0, 0.0)
+                                .build(),
+                        ),
+                        300,
+                        object : MapLibreMap.CancelableCallback {
+                            override fun onFinish() {
+                                map.setLatLngBoundsForCameraTarget(data.worldBox.toLatLngBounds())
+                            }
+                            override fun onCancel() {}
+                        },
+                    )
+                }
+            }
     }
-
     val texture = paperTexture ?: remember { noiseBitmap().asImageBitmap() }
+    val textureBrush =
+        remember(texture) {
+            ShaderBrush(
+                ImageShader(
+                    texture,
+                    TileMode.Repeated,
+                    TileMode.Repeated,
+                ),
+            )
+        }
 
     Box(
         modifier
@@ -317,7 +319,7 @@ fun ZnovaMap(
                 .fillMaxSize()
                 .drawBehind {
                     drawRect(
-                        brush = ShaderBrush(ImageShader(texture, TileMode.Repeated, TileMode.Repeated)),
+                        brush = textureBrush,
                         alpha = 0.6f,
                     )
                 },
@@ -338,79 +340,52 @@ private fun coverZoom(
 private fun fitCountry(
     map: MapLibreMap,
     country: CountryInfo,
-    world: GeoBox,
+    insetPx: Int,
     size: IntSize,
     density: Float,
-    sheetPx: Int,
 ) {
-    val pad = (28 * density).roundToInt()
-    val cam =
-        map.getCameraForLatLngBounds(
-            country.box.toLatLngBounds(),
-            intArrayOf(pad, pad, pad, pad + sheetPx),
-        ) ?: return
-    val zoom = cam.zoom.coerceAtMost(9.0)
-    val center = clampCenter(cam.target ?: return, zoom, size, density, world)
+    val wDp = size.width / density
+    val hDp = size.height / density
+    val insetDp = insetPx / density
+    val pad = 28.0
+    val b = country.box
+
+    val bw = (b.east - b.west) / 360.0 * 512.0
+    val bh = (mercatorY(b.south) - mercatorY(b.north)) * 512.0
+    val zoom = minOf(
+        log2((wDp - insetDp - 2 * pad) / bw),
+        log2((hDp - 2 * pad) / bh),
+    ).coerceIn(map.minZoomLevel, 9.0)
+
+    val target = LatLng(
+        latitudeOf((mercatorY(b.north) + mercatorY(b.south)) / 2),
+        (b.east + b.west) / 2,
+    )
+
     map.animateCamera(
         CameraUpdateFactory.newCameraPosition(
-            CameraPosition
-                .Builder()
-                .target(center)
+            CameraPosition.Builder()
+                .target(target)
                 .zoom(zoom)
+                .padding(insetPx.toDouble(), 0.0, 0.0, 0.0)
                 .build(),
         ),
         700,
     )
 }
 
-private fun flyToCity(
-    map: MapLibreMap,
-    city: CityInfo,
-    world: GeoBox,
-    size: IntSize,
-    density: Float,
-    sheetPx: Int,
-) {
+private fun flyToCity(map: MapLibreMap, city: CityInfo, insetPx: Int) {
     val zoom = maxOf(map.cameraPosition.zoom, 6.5)
-    // Offset the city above the bottom sheet in a single camera animation.
-    val worldPx = 512.0 * 2.0.pow(zoom)
-    val y = mercatorY(city.position.latitude) + (sheetPx / density / 2.0) / worldPx
-    val center = clampCenter(LatLng(latitudeOf(y), city.position.longitude), zoom, size, density, world)
     map.animateCamera(
         CameraUpdateFactory.newCameraPosition(
-            CameraPosition
-                .Builder()
-                .target(center)
+            CameraPosition.Builder()
+                .target(city.position)
                 .zoom(zoom)
+                .padding(insetPx.toDouble(), 0.0, 0.0, 0.0)
                 .build(),
         ),
-        600,
+        400,
     )
-}
-
-/** Keep the viewport inside world bounds while fitting the selected country. */
-private fun clampCenter(
-    c: LatLng,
-    zoom: Double,
-    size: IntSize,
-    density: Float,
-    box: GeoBox,
-): LatLng {
-    val worldPx = 512.0 * 2.0.pow(zoom)
-    val halfLng = (size.width / density / 2.0) / worldPx * 360.0
-    val halfY = (size.height / density / 2.0) / worldPx
-
-    val minLng = box.west + halfLng
-    val maxLng = box.east - halfLng
-    val lng = if (minLng > maxLng) (box.west + box.east) / 2 else c.longitude.coerceIn(minLng, maxLng)
-
-    val yTop = mercatorY(box.north)
-    val yBottom = mercatorY(box.south)
-    val minY = yTop + halfY
-    val maxY = yBottom - halfY
-    val y = if (minY > maxY) (yTop + yBottom) / 2 else mercatorY(c.latitude).coerceIn(minY, maxY)
-
-    return LatLng(latitudeOf(y), lng)
 }
 
 private fun mercatorY(lat: Double): Double {
@@ -465,7 +440,8 @@ private fun Style.applyData(d: MapData) {
     setJson("lakes", d.lakesJson)
     setJson("rivers", d.riversJson)
     setJson("cities", d.citiesJson)
-    setJson("waves", d.wavesJson)
+    setJson("waves_far", d.wavesFarJson)
+    setJson("waves_near", d.wavesNearJson)
 
     setJson("graticule15", graticuleJson(15))
     setJson("graticule5", graticuleJson(5))
@@ -485,6 +461,36 @@ private fun Style.applyData(d: MapData) {
             if (d.bordersJson == null) Property.VISIBLE else Property.NONE,
         ),
     )
+}
+
+private const val EMPTY_FC = """{"type":"FeatureCollection","features":[]}"""
+
+private val CITY_TYPE_FILTERS: Map<String, Expression> = mapOf(
+    "cities-capital" to Expression.eq(Expression.get("type"), Expression.literal("capital")),
+    "cities-major" to Expression.eq(Expression.get("type"), Expression.literal("major_city")),
+    "cities-minor" to Expression.all(
+        Expression.neq(Expression.get("type"), Expression.literal("capital")),
+        Expression.neq(Expression.get("type"), Expression.literal("major_city")),
+    ),
+)
+
+private fun Style.applyCityScope(countryId: String?, showAll: Boolean) {
+    val scope: Expression = when {
+        showAll -> Expression.literal(true)
+        countryId != null -> Expression.eq(Expression.get("country_id"), Expression.literal(countryId))
+        else -> Expression.literal(false)
+    }
+    for ((layerId, typeFilter) in CITY_TYPE_FILTERS) setFilter(layerId, Expression.all(typeFilter, scope))
+}
+
+private fun Style.applyCountryHighlight(data: MapData, palette: MapPalette, countryId: String?) {
+    setJson("selected", countryId?.let { data.countryFeatureJson[it] } ?: EMPTY_FC)
+    val color = palette.color(countryId).toInt()
+    getLayer("sel-fill")?.setProperties(
+        PropertyFactory.fillColor(color),
+        PropertyFactory.fillOpacity(0.2f),
+    )
+    getLayer("sel-line")?.setProperties(PropertyFactory.lineColor(color))
 }
 
 private fun Style.setFilter(
@@ -515,11 +521,8 @@ private fun graticuleJson(step: Int): String {
 }
 
 /** Generates a repeating paper texture */
-private fun noiseBitmap(size: Int = 128): Bitmap {
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+private fun noiseBitmap(size: Int = 256): Bitmap {
     val rnd = Random(7)
-    repeat(size * size / 14) {
-        bmp.setPixel(rnd.nextInt(size), rnd.nextInt(size), android.graphics.Color.argb(38, 43, 33, 24))
-    }
-    return bmp
+    val px = IntArray(size * size) { android.graphics.Color.argb(rnd.nextInt(0, 16), 43, 33, 24) }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
 }

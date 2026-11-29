@@ -172,11 +172,11 @@ internal class ViewBuilder(private val core: LifeCore) {
         val scene = core.withScene(state, d.bindings)
         val memory = core.memoryBonus(state, d.bindings)
         val choices =
-            e.choices.filter { core.legacy.isVisible(scene, it) }.map { c ->
+            e.choices.filter { core.isVisible(scene, it) }.map { c ->
                 ChoiceView(
                     id = c.id.id,
                     label = core.render(c.label, state, d.bindings),
-                    enabled = core.legacy.isEnabled(scene, c),
+                    enabled = core.isEnabled(scene, c),
                     lockedHint = c.lockedHint,
                     chance = core.breakdown(state, c.check, d.bindings, memory),
                 )

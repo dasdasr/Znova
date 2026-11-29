@@ -3,7 +3,6 @@ package com.znova.presentation.ui.map
 import com.znova.engine.content.PackMapUi
 import com.znova.original.OriginalMapUi
 import com.znova.original.OriginalTheme
-import com.znova.ui.map.GeoBox
 
 interface PackPresentation {
     val map: MapAssets?

@@ -45,7 +45,6 @@ import com.znova.engine.life.LifeModule
 import com.znova.engine.life.LifeScenario
 import com.znova.engine.life.LifeSimEngine
 import com.znova.engine.life.LossRule
-import com.znova.engine.life.MarkFlag
 import com.znova.engine.life.MeetNpc
 import com.znova.engine.life.MemoryTypes
 import com.znova.engine.life.MissedPolicy
@@ -64,7 +63,6 @@ import com.znova.engine.life.Remember
 import com.znova.engine.life.ScenarioMemory
 import com.znova.engine.life.ScenarioPast
 import com.znova.engine.life.ScenarioPerson
-import com.znova.engine.life.ScheduleIn
 import com.znova.engine.life.SlotBand
 import com.znova.engine.life.TierRates
 import com.znova.engine.life.UnpaidPolicy
@@ -84,17 +82,15 @@ import com.znova.engine.rules.HasNpc
 import com.znova.engine.rules.HasTag
 import com.znova.engine.rules.MoneyBetween
 import com.znova.engine.rules.RaiseTag
+import com.znova.engine.rules.Schedule
+import com.znova.engine.rules.SetFlag
 import com.znova.engine.rules.ShiftView
 import com.znova.engine.rules.SkillAtLeast
 import com.znova.engine.rules.SkillCheck
 import com.znova.engine.rules.When
 import com.znova.engine.rules.not
-import com.znova.engine.sim.EngineConfig
 import com.znova.engine.sim.GompertzMortality
 import com.znova.engine.sim.MortalityModel
-import com.znova.engine.sim.Pacing
-import com.znova.engine.sim.PacingBand
-import com.znova.engine.sim.TierBudget
 import com.znova.engine.state.Tier
 import com.znova.engine.world.SkillDef
 import com.znova.engine.world.StatDef
@@ -204,28 +200,20 @@ object TestWorld {
 
     val content: LifeContent = LifeContentBuilder(pack).install(TestLifeModule).build()
 
-    val baseConfig =
-        EngineConfig(
-            pacing = Pacing(listOf(PacingBand(Int.MAX_VALUE, 12, TierBudget(0, 0, 0), 1))),
-            mortality = GompertzMortality(schema.vitalStat),
-            defaultStartYears = 1990..1990,
-        )
-
-    val config =
-        LifeConfig(
-            base = baseConfig,
-            slotBands = listOf(SlotBand(16, 2), SlotBand(65, 3), SlotBand(Int.MAX_VALUE, 2)),
-        )
+    val config = LifeConfig(
+        mortality = GompertzMortality(schema.vitalStat),
+        defaultStartYears = 1990..1990,
+        slotBands = listOf(SlotBand(16, 2), SlotBand(65, 3), SlotBand(Int.MAX_VALUE, 2)),
+    )
 
     /** No random events, offers, intents, NPC actions or mortality: tests drive everything by hand. */
-    fun quiet(): LifeConfig =
-        config.copy(
-            eventRates = TierRates(0.0, 0.0, 0.0),
-            opportunityChance = 0.0,
-            intentChance = 0.0,
-            maxNpcActionsPerMonth = 0,
-            base = baseConfig.copy(mortality = MortalityModel { _, _ -> 0.0 }),
-        )
+    fun quiet(): LifeConfig = config.copy(
+        eventRates = TierRates(0.0, 0.0, 0.0),
+        opportunityChance = 0.0,
+        intentChance = 0.0,
+        maxNpcActionsPerMonth = 0,
+        mortality = MortalityModel { _, _ -> 0.0 },
+    )
 
     fun engine(cfg: LifeConfig = config) = LifeSimEngine(content, cfg)
 
@@ -380,8 +368,8 @@ object TestLifeModule : LifeModule {
         "work",
         null,
         conditions = listOf(AgeBetween(16, 60), !HasFlag(Flag.EMPLOYED)) + conditions,
-        onStart = listOf(MarkFlag(Flag.EMPLOYED)),
-        onMonth = listOf(AddMoney(pay), Chance(0.04, ScheduleIn(Evt.BOSS_NOTICES, 1))) + extra,
+        onStart = listOf(SetFlag(Flag.EMPLOYED)),
+        onMonth = listOf(AddMoney(pay), Chance(0.04, Schedule(Evt.BOSS_NOTICES, 1))) + extra,
         continueWhen = listOf(HasFlag(Flag.EMPLOYED), AgeBetween(0, 65)),
         leave = jobLeave(),
         intentViews = mapOf(Views.AMBITION to 0.2),
@@ -439,7 +427,7 @@ object TestLifeModule : LifeModule {
                 monthlyCost = 10,
                 check = SkillCheck(Skills.INTELLECT, 6),
                 onMonth = listOf(grow(Skills.INTELLECT, 0.1)),
-                onSuccess = listOf(ScheduleIn(Evt.EXAM, 1, MissedPolicy.POSTPONE, 3)),
+                onSuccess = listOf(Schedule(Evt.EXAM, 1, MissedPolicy.POSTPONE, 3)),
                 onFailure = listOf(ChangeStat(Stats.SPIRIT, -2)),
                 who = listOf(req(Role.MENTOR)),
                 text = "You are ready.",
@@ -543,7 +531,7 @@ object TestLifeModule : LifeModule {
                 onSuccess = listOf(
                     ShiftView(Views.KINSHIP, 1),
                     ChangeAttitudeOf(Role.ALLY, 1),
-                    Chance(0.25, ScheduleIn(Evt.MEET_FIXER, 1)),
+                    Chance(0.25, Schedule(Evt.MEET_FIXER, 1)),
                 ),
                 lost = LossRule.END,
                 unlock = Unlocks.ROAD,
@@ -580,7 +568,7 @@ object TestLifeModule : LifeModule {
             activity(
                 Act.LOCAL_GIG, "Play a local gig", "art", 2,
                 check = SkillCheck(Skills.NERVE, 8),
-                onSuccess = listOf(AddMoney(120), ScheduleIn(Evt.SCOUT, 1)),
+                onSuccess = listOf(AddMoney(120), Schedule(Evt.SCOUT, 1)),
                 onFailure = listOf(ChangeStat(Stats.SPIRIT, -2)),
                 who = listOf(req(Role.ALLY, Role.FRIEND, required = true)),
                 tier = Tier.MEDIUM,
@@ -611,7 +599,7 @@ object TestLifeModule : LifeModule {
                 Act.SMALL_SCAM, "A small job for {npc.fixer}", "crime", 3,
                 check = SkillCheck(Skills.NERVE, 8),
                 onSuccess = listOf(AddMoney(300), RaiseTag(Tag.REBEL), ChangeAttitudeOf(Role.FIXER, 1)),
-                onFailure = listOf(ScheduleIn(Evt.POLICE, 1), ChangeAttitudeOf(Role.FIXER, -1)),
+                onFailure = listOf(Schedule(Evt.POLICE, 1), ChangeAttitudeOf(Role.FIXER, -1)),
                 who = listOf(req(Role.FIXER, required = true)),
                 opens = listOf(
                     OpenSpec(
@@ -629,8 +617,8 @@ object TestLifeModule : LifeModule {
             activity(
                 Act.BIG_SCAM, "The big job", "crime", 4,
                 check = SkillCheck(Skills.NERVE, 10),
-                onSuccess = listOf(AddMoney(1500), ScheduleIn(Evt.BETRAY, 2), RaiseTag(Tag.REBEL)),
-                onFailure = listOf(ScheduleIn(Evt.POLICE, 1), AddMoney(-100)),
+                onSuccess = listOf(AddMoney(1500), Schedule(Evt.BETRAY, 2), RaiseTag(Tag.REBEL)),
+                onFailure = listOf(Schedule(Evt.POLICE, 1), AddMoney(-100)),
                 who = listOf(req(Role.FIXER, required = true)),
                 leave = LeaveRule(restartCooldownMonths = 3, attitudeLoss = 2),
                 lost = LossRule.END,
@@ -644,7 +632,7 @@ object TestLifeModule : LifeModule {
 
     private fun events(b: LifeContentBuilder) {
         val passed = listOf<Effect>(
-            MarkFlag(Flag.DEGREE),
+            SetFlag(Flag.DEGREE),
             gain(Skills.INTELLECT),
             Remember(Role.MENTOR, "exam_passed", 2),
             OpenOpportunity(OpenSpec(Act.JOB_ENGINEER, Rarity.RARE, 4, "exam", text = "An engineering office wants {name}.")),
@@ -910,7 +898,7 @@ object TestLifeModule : LifeModule {
                 conditions = listOf(NpcRemembers(null, MemoryTypes.ABANDONED, 1, 18), !HasFlag(Flag.BAD_REP)),
                 weight = 0.4,
                 maxPerLife = 1,
-                onTrigger = listOf(MarkFlag(Flag.BAD_REP)),
+                onTrigger = listOf(SetFlag(Flag.BAD_REP)),
             ),
         )
     }

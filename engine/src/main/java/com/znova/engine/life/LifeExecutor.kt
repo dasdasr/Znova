@@ -60,7 +60,13 @@ internal class Executor(private val core: LifeCore) {
     ): Out =
         when (planning) {
             is Planning.No -> Out.No(planning.reason, planning.detail)
-            is Planning.Ok -> Out.Done(core.startPursuit(s, rng, planning.plan))
+            is Planning.Ok -> {
+                var t = core.startPursuit(s, rng, planning.plan)
+                if (planning.plan.def.durationMonths == 0 && t.ending == null) {
+                    t = core.completePursuit(t, rng, t.mon().pursuits.last(), planning.plan.def)
+                }
+                Out.Done(t)
+            }
         }
 
     /** Atomic: leave + start. If the start is impossible after leaving, nothing changes. */
@@ -159,7 +165,7 @@ internal class Executor(private val core: LifeCore) {
         val e = core.content.events.getValue(checkNotNull(head.eventId))
         val choice = e.choices.firstOrNull { it.id.id == c.choice.id } ?: return Out.No(Reject.UNKNOWN_CHOICE)
         val scene = core.withScene(s, head.bindings)
-        if (!(core.legacy.isVisible(scene, choice) && core.legacy.isEnabled(scene, choice))) {
+        if (!(core.isVisible(scene, choice) && core.isEnabled(scene, choice))) {
             return Out.No(Reject.CHOICE_UNAVAILABLE)
         }
         val month = s.mon().month

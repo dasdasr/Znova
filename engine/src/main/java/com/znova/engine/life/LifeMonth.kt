@@ -66,7 +66,8 @@ internal class MonthRunner(
             if (s.mon().pending.isNotEmpty()) reasons += StopReason.DECISION_NEEDED
             if (slotFreed && core.slotsFree(s) > 0) reasons += StopReason.SLOT_FREED
         }
-        val stop = if (reasons.isEmpty()) null else Stop(month, reasons.toList())
+        val shown = reasons.filter { it in config.stopOn }
+        val stop = if (shown.isEmpty()) null else Stop(month, shown)
         s = s.mapMonthly { it.copy(lastStop = stop) }.copy(rngDraws = rng.draws)
         return TickResult(s, true, stop)
     }
@@ -154,28 +155,10 @@ internal class MonthRunner(
         return s.ending == null
     }
 
-    private fun complete(
-        p: Pursuit,
-        def: LifeActivityDef,
-    ) {
-        val bonus = core.memoryBonus(s, p.participants)
-        val result = def.base.check?.let { core.resolveCheck(s, rng, it, p.participants, bonus) }
-        val success = result?.success ?: true
-        val effects = if (success) def.base.onSuccess else def.base.onFailure
-        val text = if (success) def.base.resultText else (def.base.failText ?: def.base.resultText)
-        s = s.mapMonthly { m -> m.copy(pursuits = m.pursuits.filter { it.uid != p.uid }) }
-        s = core.markSeen(s, "done:${def.id.id}")
-        val type = if (success) MemoryTypes.SHARED_SUCCESS else MemoryTypes.SHARED_FAILURE
-        for (id in p.participants.slots.values) s = s.remember(MemoryEntry(id, type, month, def.id.id))
-        s = core.apply(s, effects, rng, p.participants)
+    private fun complete(p: Pursuit, def: LifeActivityDef) {
+        s = core.completePursuit(s, rng, p, def)
         slotFreed = true
-        if (s.ending != null) return
-        val kind = if (success) "pursuit.success" else "pursuit.failure"
-        s = s.withFeed(
-            FeedEntry(month, def.base.resultTier, core.render(text, s, p.participants), def.id.id, kind, result),
-        )
-        if (success) s = core.apply(s, def.opens.map { OpenOpportunity(it) }, rng, p.participants)
-        if (def.base.resultTier == Tier.MAJOR) reasons += StopReason.MAJOR_EVENT
+        if (s.ending == null && def.base.resultTier == Tier.MAJOR) reasons += StopReason.MAJOR_EVENT
     }
 
     private fun people(): Boolean {
@@ -419,12 +402,11 @@ internal class MonthRunner(
     }
 
     private fun closing(): Boolean {
-        s = core.legacy.vitals(s)
-        if (s.ending == null) s = core.legacy.updateTrackers(s)
-        if (s.ending == null && rng.chance(config.base.mortality.deathChance(s, 1))) s = s.endLife("natural")
+        s = core.vitals(s)
+        if (s.ending == null) s = core.updateTrackers(s)
+        if (s.ending == null && rng.chance(config.mortality.deathChance(s, 1))) s = s.endLife("natural")
         return s.ending == null
     }
-
     private companion object {
         const val MIN_FACTOR = 0.05
     }

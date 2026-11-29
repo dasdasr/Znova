@@ -7,17 +7,20 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,9 +34,17 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +65,13 @@ private val LocalMapUi = staticCompositionLocalOf { PackMapUi() }
 private val mapUi: PackMapUi
     @Composable get() = LocalMapUi.current
 
-private enum class Tab { OVERVIEW, CONDITIONS, CHILDREN }
+private enum class Tab(val glyph: Glyph) {
+    OVERVIEW(Glyph.OVERVIEW),
+    CONDITIONS(Glyph.CONDITIONS),
+    CHILDREN(Glyph.PLACES),
+}
+
+private val PanelShape = DeckleShape()
 
 private data class Dossier(
     val kicker: String,
@@ -71,46 +88,387 @@ private data class Dossier(
 )
 
 @Composable
+private fun Tab.title(d: Dossier?): String =
+    when (this) {
+        Tab.OVERVIEW -> mapUi.text.overview
+        Tab.CONDITIONS -> mapUi.text.conditions
+        Tab.CHILDREN -> d?.childrenTitle.orEmpty()
+    }
+
+@Composable
 internal fun InfoSheet(
     placeId: PlaceId,
     content: ContentPack,
     packTheme: PackTheme,
     packMapUi: PackMapUi,
+    tint: Color,
     onPickPlace: (PlaceId) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    CompositionLocalProvider(LocalTheme provides packTheme, LocalMapUi provides packMapUi) {
-        ExpandableSheet(modifier) { sheet, handle, toggle ->
-            val shape = RoundedCornerShape(topStart = packTheme.sheetCorner, topEnd = packTheme.sheetCorner)
+    val place = content.places[placeId]
+    val dossier = remember(placeId, content, packMapUi) {
+        place?.let { buildDossier(it, content, packMapUi) }
+    }
+    var tab by remember(placeId) { mutableStateOf(Tab.OVERVIEW) }
+    val tabs = remember(dossier) {
+        Tab.entries.filter { it != Tab.CHILDREN || dossier?.children?.isNotEmpty() == true }
+    }
 
+    CompositionLocalProvider(
+        LocalTheme provides packTheme,
+        LocalMapUi provides packMapUi,
+        LocalTint provides tint,
+    ) {
+        Row(
+            modifier
+                .solidShadow(Color.Black.copy(alpha = 0.45f), 8.dp, PanelShape)
+                .clip(PanelShape)
+                .background(packTheme.paper)
+                .paperGrain()
+                .border(3.dp, packTheme.ink, PanelShape)
+                .pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            Spine(
+                tabs = tabs,
+                titles = tabs.map { it.title(dossier) },
+                selected = tab,
+                onSelect = { tab = it },
+                onClose = onClose,
+            )
             Column(
-                sheet
-                    .clip(shape)
-                    .background(packTheme.paper)
-                    .border(1.5.dp, packTheme.ink, shape)
-                    .pointerInput(Unit) { detectTapGestures { } },
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             ) {
-                DragHandle(handle, toggle)
-
-                val place = content.places[placeId]
-
-                if (place == null) {
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Label("${packMapUi.text.notFound}: ${placeId.id}", packTheme.bad, Modifier.weight(1f))
-                        CloseButton(onClose)
-                    }
+                if (dossier == null) {
+                    Label(
+                        "${packMapUi.text.notFound}: ${placeId.id}",
+                        packTheme.bad,
+                        Modifier.padding(16.dp),
+                    )
                 } else {
-                    // Reset tab and scroll state when switching places.
-                    key(placeId) {
-                        val dossier = remember(content, packMapUi) { buildDossier(place, content, packMapUi) }
-                        DossierView(dossier, handle, onPickPlace, onClose)
+                    Header(dossier, tab.title(dossier))
+                    key(placeId, tab) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 20.dp, top = 10.dp, bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            when (tab) {
+                                Tab.OVERVIEW -> Overview(dossier)
+                                Tab.CONDITIONS -> Conditions(dossier)
+                                Tab.CHILDREN -> dossier.children.forEach { c ->
+                                    PlaceRow(c) { onPickPlace(c.id) }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+
+@Composable
+private fun Spine(
+    tabs: List<Tab>,
+    titles: List<String>,
+    selected: Tab,
+    onSelect: (Tab) -> Unit,
+    onClose: () -> Unit,
+) {
+    val ink = theme.ink
+    Column(
+        Modifier
+            .width(68.dp)
+            .fillMaxHeight()
+            .background(tint)
+            .halftone(Color.Black.copy(alpha = 0.16f))
+            .drawBehind {
+                val w = 3.dp.toPx()
+                drawRect(ink, Offset(size.width - w, 0f), Size(w, size.height))
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .size(48.dp)
+                .solidShadow(Color.Black.copy(alpha = 0.35f), 3.dp, CutShape)
+                .background(ink, CutShape)
+                .clip(CutShape)
+                .clickable(onClick = onClose)
+                .semantics { contentDescription = "Back" },
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(Glyph.BACK, theme.paper, Modifier.size(24.dp))
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(ink)
+        )
+
+        tabs.forEachIndexed { i, t ->
+            val active = t == selected
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .background(if (active) theme.paper else Color.Black.copy(alpha = 0.22f))
+                    .drawBehind {
+                        val h = 3.dp.toPx()
+                        drawRect(ink, Offset(0f, size.height - h), Size(size.width, h))
+                    }
+                    .selectable(selected = active, role = Role.Tab) { onSelect(t) }
+                    .semantics { contentDescription = titles[i] },
+                contentAlignment = Alignment.Center,
+            ) {
+                GlyphIcon(
+                    t.glyph,
+                    if (active) ink else Color.White.copy(alpha = 0.92f),
+                    Modifier.size(28.dp),
+                )
+                if (active) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .width(5.dp)
+                            .fillMaxHeight(0.5f)
+                            .background(tint),
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun Header(d: Dossier, tabTitle: String) {
+    val skin = theme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Label(
+                d.kicker,
+                tint.readable(skin.ink),
+                Modifier
+                    .background(tint, TagShape)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                size = 10.sp,
+            )
+            d.subtitle?.let {
+                Body(
+                    it,
+                    skin.muted,
+                    Modifier.weight(1f),
+                    size = 13.sp,
+                    italic = true,
+                )
+            } ?: Spacer(Modifier.weight(1f))
+            Label(tabTitle, skin.muted, size = 10.sp)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .rotate(-1f)
+                .solidShadow(tint, 4.dp, CutShape)
+                .background(skin.ink, CutShape)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text(
+                d.title,
+                color = skin.paper,
+                fontFamily = skin.titleFont,
+                fontWeight = FontWeight.Black,
+                fontSize = 30.sp,
+                lineHeight = 34.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(shadow = Shadow(tint, Offset(3f, 3f), 0f)),
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun Overview(d: Dossier) {
+    val skin = theme
+    val ui = mapUi
+    val text = ui.text
+    val ranked = d.axes.entries.filter { it.value != 0 }
+    val best = ranked.filter { it.value > 0 }.maxByOrNull { it.value }
+    val worst = ranked.filter { it.value < 0 }.minByOrNull { it.value }
+
+    if (best != null || worst != null) {
+        Row(
+            Modifier.height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            best?.let {
+                VerdictCard(
+                    text.best, axisUi(it.key, ui).good, skin.good, "+${it.value}",
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+            worst?.let {
+                VerdictCard(
+                    text.worst, axisUi(it.key, ui).bad, skin.bad, "${it.value}",
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    if (d.traits.isNotEmpty()) {
+        Section(if (d.rolledUp) text.commonTraits else text.traits) { Chips(d.traits) }
+    }
+
+    if (d.localTraits.isNotEmpty()) {
+        var expanded by remember { mutableStateOf(false) }
+        Column {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable { expanded = !expanded },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Label(
+                    "${if (expanded) "−" else "+"} ${text.localTraits} (${d.localTraits.size})",
+                    skin.accent,
+                )
+            }
+            if (expanded) Chips(d.localTraits)
+        }
+    }
+
+    if (d.facts.isNotEmpty()) {
+        Section(text.facts) {
+            DossierCard {
+                d.facts.forEachIndexed { i, (name, value) ->
+                    if (i > 0) DashedLine(Modifier.fillMaxWidth())
+                    Row(Modifier.padding(vertical = 7.dp)) {
+                        Label(name, skin.muted, Modifier.width(100.dp), size = 11.sp)
+                        Body(value, skin.ink, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Conditions(d: Dossier) {
+    val skin = theme
+    val ui = mapUi
+    val text = ui.text
+    if (d.averaged) Body(text.averageNote, skin.muted, italic = true, size = 13.sp)
+
+    val sorted = d.axes.entries.sortedByDescending { it.value }
+    val positive = sorted.filter { it.value > 0 }
+    val negative = sorted.filter { it.value < 0 }.reversed()
+    val neutral = sorted.filter { it.value == 0 }
+
+    listOf(text.positive to positive, text.negative to negative)
+        .filter { it.second.isNotEmpty() }
+        .forEach { (title, items) ->
+            Section(title) {
+                DossierCard {
+                    items.forEachIndexed { i, e ->
+                        if (i > 0) DashedLine(Modifier.fillMaxWidth())
+                        AxisRow(e.key, e.value)
+                    }
+                }
+            }
+        }
+
+    if (neutral.isNotEmpty()) {
+        Section(text.neutral) {
+            Body(neutral.joinToString(" · ") { axisUi(it.key, ui).label }, skin.muted, size = 14.sp)
+        }
+    }
+    if (sorted.isEmpty()) Body(text.empty, skin.muted)
+}
+
+@Composable
+private fun AxisRow(key: String, value: Int) {
+    val skin = theme
+    val info = axisUi(key, mapUi)
+    val max = mapUi.axisMax
+    val color = if (value > 0) skin.good else skin.bad
+
+    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ScoreBadge(value, color)
+            Label(info.label, skin.ink, Modifier.weight(1f), size = 12.sp)
+            SegmentBar(
+                value, max, color,
+                Modifier
+                    .width(110.dp)
+                    .height(14.dp)
+                    .semantics { contentDescription = "$value of $max" },
+            )
+        }
+        Body(if (value > 0) info.good else info.bad, skin.muted, size = 14.sp)
+    }
+}
+
+@Composable
+private fun VerdictRow(
+    title: String,
+    text: String,
+    color: Color,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(color, CutShape)
+            .border(2.dp, theme.ink, CutShape)
+            .hatch(Color.Black.copy(alpha = 0.10f), 12.dp, 2.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Label(
+            title,
+            Color.White.copy(alpha = 0.85f),
+            size = 11.sp,
+        )
+
+        Text(
+            text,
+            color = Color.White,
+            fontFamily = theme.titleFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            lineHeight = 22.sp,
+        )
+    }
+}
+
 
 private fun buildDossier(
     place: PlaceDef,
@@ -128,7 +486,6 @@ private fun buildDossier(
     var localTraits = emptyList<String>()
 
     if (rolledUp) {
-        // A trait is shared when at least half the children have it, with a minimum of two.
         val counts = children.flatMap { it.tags - ui.hiddenTags }.groupingBy { it }.eachCount()
         traits =
             counts
@@ -140,7 +497,6 @@ private fun buildDossier(
         localTraits = (counts.keys - traits.toSet()).sorted()
     }
 
-    // Use local axes when available; otherwise derive averages from children.
     val averaged = place.axes.isEmpty() && children.any { it.axes.isNotEmpty() }
     val axes =
         if (!averaged) {
@@ -217,197 +573,6 @@ private fun tagLabel(
 private fun humanize(value: String) = value.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 @Composable
-private fun ColumnScope.DossierView(
-    d: Dossier,
-    handle: Modifier,
-    onPickPlace: (PlaceId) -> Unit,
-    onClose: () -> Unit,
-) {
-    var tab by remember { mutableStateOf(Tab.OVERVIEW) }
-    val tabs = Tab.entries.filter { it != Tab.CHILDREN || d.children.isNotEmpty() }
-
-    Header(d, handle, onClose)
-
-    val text = mapUi.text
-    DossierTabs(
-        titles =
-            tabs.map {
-                when (it) {
-                    Tab.OVERVIEW -> text.overview
-                    Tab.CONDITIONS -> text.conditions
-                    Tab.CHILDREN -> d.childrenTitle
-                }
-            },
-        selected = tabs.indexOf(tab),
-        onSelect = { tab = tabs[it] },
-    )
-
-    key(tab) {
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            when (tab) {
-                Tab.OVERVIEW -> Overview(d)
-                Tab.CONDITIONS -> Conditions(d)
-                Tab.CHILDREN ->
-                    d.children.forEach { child ->
-                        PlaceRow(child) { onPickPlace(child.id) }
-                    }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Header(
-    d: Dossier,
-    handle: Modifier,
-    onClose: () -> Unit,
-) {
-    val skin = theme
-    Row(
-        handle.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                d.title,
-                color = skin.ink,
-                fontFamily = skin.titleFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                lineHeight = 28.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Body(
-                listOfNotNull(d.kicker, d.subtitle).joinToString(" · "),
-                skin.muted,
-                size = 13.sp,
-            )
-        }
-        CloseButton(onClose)
-    }
-}
-
-@Composable
-private fun Overview(d: Dossier) {
-    val skin = theme
-    val ui = mapUi
-    val text = ui.text
-    val ranked = d.axes.entries.filter { it.value != 0 }
-    val best = ranked.filter { it.value > 0 }.maxByOrNull { it.value }
-    val worst = ranked.filter { it.value < 0 }.minByOrNull { it.value }
-
-    if (best != null || worst != null) {
-        DossierCard {
-            best?.let { VerdictRow(text.best, axisUi(it.key, ui).good, theme.good) }
-            if (best != null && worst != null) DossierDivider()
-            worst?.let { VerdictRow(text.worst, axisUi(it.key, ui).bad, theme.bad) }
-        }
-    }
-
-    if (d.traits.isNotEmpty()) {
-        Section(if (d.rolledUp) text.commonTraits else text.traits) {
-            Chips(d.traits)
-        }
-    }
-
-    if (d.localTraits.isNotEmpty()) {
-        var expanded by remember { mutableStateOf(false) }
-        Column {
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { expanded = !expanded },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Label("${if (expanded) "−" else "+"} ${text.localTraits} (${d.localTraits.size})", skin.accent)
-            }
-            if (expanded) Chips(d.localTraits)
-        }
-    }
-
-    if (d.facts.isNotEmpty()) {
-        Section(text.facts) {
-            DossierCard {
-                d.facts.forEach { (name, value) ->
-                    Row(Modifier.padding(vertical = 5.dp)) {
-                        Label(name, skin.muted, Modifier.width(96.dp))
-                        Body(value, skin.ink, Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Conditions(d: Dossier) {
-    val skin = theme
-    val ui = mapUi
-    val text = ui.text
-    if (d.averaged) Body(text.averageNote, skin.muted, italic = true)
-
-    val sorted = d.axes.entries.sortedByDescending { it.value }
-    val positive = sorted.filter { it.value > 0 }
-    val negative = sorted.filter { it.value < 0 }.reversed()
-    val neutral = sorted.filter { it.value == 0 }
-
-    listOf(text.positive to positive, text.negative to negative)
-        .filter { it.second.isNotEmpty() }
-        .forEach { (title, items) ->
-            Section(title) { DossierCard { items.forEach { AxisRow(it.key, it.value) } } }
-        }
-
-    if (neutral.isNotEmpty()) {
-        Section(text.neutral) {
-            Body(neutral.joinToString(" · ") { axisUi(it.key, ui).label }, skin.muted)
-        }
-    }
-
-    if (sorted.isEmpty()) Body(text.empty, skin.muted)
-}
-
-@Composable
-private fun AxisRow(
-    key: String,
-    value: Int,
-) {
-    val skin = theme
-    val info = axisUi(key, mapUi)
-    val max = mapUi.axisMax
-    val color = if (value > 0) skin.good else skin.bad
-
-    Column(
-        Modifier.padding(vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(info.label, skin.ink, Modifier.weight(1f))
-            Row(
-                Modifier.width(92.dp).semantics { contentDescription = "$value of $max" },
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                repeat(max) { i ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (i < abs(value)) color else skin.ink.copy(alpha = 0.12f)),
-                    )
-                }
-            }
-        }
-        Body(if (value > 0) info.good else info.bad, skin.muted, size = 13.sp)
-    }
-}
-
-@Composable
 private fun PlaceRow(
     place: PlaceDef,
     onClick: () -> Unit,
@@ -428,7 +593,7 @@ private fun PlaceRow(
                     color = skin.ink,
                     fontFamily = skin.titleFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
+                    fontSize = 22.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -441,7 +606,7 @@ private fun PlaceRow(
                     )
                 }
             }
-            Text("→", color = skin.ink, fontSize = 20.sp)
+            Text("→", color = skin.ink, fontSize = 26.sp)
         }
     }
 }

@@ -13,10 +13,12 @@ import com.znova.engine.core.SkillKey
 import com.znova.engine.core.StatKey
 import com.znova.engine.core.TagKey
 import com.znova.engine.core.ViewKey
-import com.znova.engine.state.Card
+import com.znova.engine.life.MissedPolicy
+import com.znova.engine.life.ScheduledEvent
+import com.znova.engine.life.mapMonthly
+import com.znova.engine.life.scene
 import com.znova.engine.state.LifeState
 import com.znova.engine.state.Npc
-import com.znova.engine.state.Scheduled
 import com.znova.engine.state.Tier
 import com.znova.engine.state.endLife
 import com.znova.engine.state.mapCharacter
@@ -36,8 +38,6 @@ interface Effect {
 
     val referencedEvents: Set<EventId> get() = emptySet()
 }
-
-private fun LifeState.chapterIndex() = currentChapter
 
 data class AddMoney(
     val delta: Long,
@@ -134,13 +134,26 @@ data class DropTag(
     ) = state.mapCharacter { it.copy(tags = it.tags - tag) }
 }
 
-data class SetFlag(
-    val flag: FlagKey,
+
+data class SetFlag(val flag: FlagKey) : Effect {
+    override fun apply(state: LifeState, ctx: EffectContext) =
+        state.mapCharacter { it.copy(flags = it.flags + (flag to state.monthIndex)) }
+}
+
+data class Schedule(
+    val event: EventId,
+    val delayMonths: Int = 1,
+    val policy: MissedPolicy = MissedPolicy.CANCEL,
+    val postponeLimit: Int = 3,
 ) : Effect {
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ) = state.mapCharacter { it.copy(flags = it.flags + (flag to state.chapterIndex())) }
+    override fun apply(state: LifeState, ctx: EffectContext): LifeState {
+        val b = state.scene() + ctx.bindings
+        return state.mapMonthly {
+            it.copy(scheduled = it.scheduled + ScheduledEvent(event, it.month + delayMonths, b, policy, postponeLimit))
+        }
+    }
+
+    override val referencedEvents get() = setOf(event)
 }
 
 data class ClearFlag(
@@ -233,34 +246,6 @@ data class RecallPastLife(
         val past = ctx.rng.pick(state.pastLives)
         val npc = Npc(NpcId("npc-${state.npcs.size + 1}"), past.name, role, 0, emptySet())
         return state.copy(npcs = state.npcs + npc)
-    }
-}
-
-data class Schedule(
-    val event: EventId,
-    val delayChapters: Int = 1,
-) : Effect {
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ) = state.copy(
-        scheduled = state.scheduled + Scheduled(event, state.chapterIndex() + delayChapters),
-    )
-
-    override val referencedEvents get() = setOf(event)
-}
-
-data class AddCard(
-    val tier: Tier,
-    val text: String,
-) : Effect {
-    override fun apply(
-        state: LifeState,
-        ctx: EffectContext,
-    ): LifeState {
-        val cs = state.chapterState ?: return state
-        val card = Card(tier, TextRenderer.render(text, state, ctx.content))
-        return state.copy(chapterState = cs.copy(cards = cs.cards + card))
     }
 }
 

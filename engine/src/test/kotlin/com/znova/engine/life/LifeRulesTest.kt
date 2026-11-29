@@ -14,8 +14,10 @@ import com.znova.engine.rules.AnyOf
 import com.znova.engine.rules.Condition
 import com.znova.engine.rules.EffectContext
 import com.znova.engine.rules.FlagOlderThan
+import com.znova.engine.rules.FlagOlderThanMonths
 import com.znova.engine.rules.HasFlag
 import com.znova.engine.rules.Not
+import com.znova.engine.rules.Schedule
 import com.znova.engine.rules.Sequence
 import com.znova.engine.rules.SetFlag
 import com.znova.engine.rules.TrackerAtLeast
@@ -115,7 +117,7 @@ class LifeRulesTest {
     @Test
     fun `flag older than checks elapsed months`() {
         val state = fresh()
-        val marked = MarkFlag(Flag.EMPLOYED).apply(state, context())
+        val marked = SetFlag(Flag.EMPLOYED).apply(state, context())
 
         assertFalse(FlagOlderThanMonths(Flag.EMPLOYED, 1).test(marked))
 
@@ -198,7 +200,7 @@ class LifeRulesTest {
         val state = fresh()
         val event = Evt.MEET_FIXER
 
-        val updated = ScheduleIn(event).apply(state, context())
+        val updated = Schedule(event).apply(state, context())
 
         val scheduled = updated.monthly?.scheduled.orEmpty()
 
@@ -212,7 +214,7 @@ class LifeRulesTest {
         val event = Evt.EXAM
         val delay = 3
 
-        val updated = ScheduleIn(
+        val updated = Schedule(
             event = event,
             delayMonths = delay,
         ).apply(state, context())
@@ -228,7 +230,7 @@ class LifeRulesTest {
     fun `schedule in does nothing without monthly state`() {
         val state = fresh().copy(monthly = null)
 
-        val updated = ScheduleIn(Evt.EXAM).apply(state, context())
+        val updated = Schedule(Evt.EXAM).apply(state, context())
 
         assertEquals(state, updated)
     }

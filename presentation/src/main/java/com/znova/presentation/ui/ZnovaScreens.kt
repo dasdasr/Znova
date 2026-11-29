@@ -5,14 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -20,49 +16,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.znova.app.ChapterUi
-import com.znova.app.DecisionUi
 import com.znova.app.GameViewModel
-import com.znova.app.keyLabel
-import com.znova.engine.core.ActivityId
-import com.znova.engine.core.ChoiceId
-import com.znova.engine.core.EventId
-import com.znova.engine.state.Phase
+import com.znova.engine.life.ChoiceView
+import com.znova.engine.life.DecisionPrompt
+import com.znova.engine.life.FeedEntry
 import com.znova.engine.state.Tier
 import com.znova.presentation.ui.laboratory.LaboratoryScreen
 import com.znova.presentation.ui.life.LifeScreen
 import com.znova.presentation.ui.summary.SummaryScreen
-import com.znova.ui.map.MapScreen
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import com.znova.engine.state.Card as GameCard
+import com.znova.presentation.ui.map.MapScreen
 
 /** Bare Compose, no design: the goal is to play a full life by hand and see what is boring or broken. */
 @Composable
 fun ZnovaRoot(vm: GameViewModel) {
     val state by vm.state.collectAsState()
-    val context = LocalContext.current
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
-            Box(Modifier.systemBarsPadding()) {
+            Box(Modifier.safeDrawingPadding()) {
                 when (state.screen) {
-                    GameViewModel.Screen.LABORATORY ->
-                        LaboratoryScreen(state, vm)
-
-                    GameViewModel.Screen.LIFE ->
-                        LifeScreen(state, vm)
-
-                    GameViewModel.Screen.SUMMARY ->
-                        SummaryScreen(state, vm)
-
-                    GameViewModel.Screen.MAP -> {
-                        MapScreen(
-                            modifier = Modifier.fillMaxSize(),
-                            onBack = vm::closeMap,
-                        )
-                    }
+                    GameViewModel.Screen.LABORATORY -> LaboratoryScreen(state, vm)
+                    GameViewModel.Screen.LIFE -> LifeScreen(state, vm)
+                    GameViewModel.Screen.SUMMARY -> SummaryScreen(state, vm)
+                    GameViewModel.Screen.MAP ->
+                        MapScreen(modifier = Modifier.fillMaxSize(), onBack = vm::closeMap)
                 }
             }
         }
@@ -70,85 +48,46 @@ fun ZnovaRoot(vm: GameViewModel) {
 }
 
 @Composable
-internal fun CardRow(card: GameCard) {
+internal fun FeedRow(entry: FeedEntry) {
     val style =
-        when (card.tier) {
+        when (entry.tier) {
             Tier.MAJOR -> MaterialTheme.typography.titleLarge
             Tier.MEDIUM -> MaterialTheme.typography.bodyLarge
             Tier.MINOR -> MaterialTheme.typography.bodySmall
         }
-    val prefix =
-        buildString {
-            card.voice?.let { append("[${it.keyLabel()}] ") }
-            if (card.observer) append("(observer) ")
-        }
-    val suffix = card.check?.let { " [check: $it]" }.orEmpty()
-    Text(prefix + card.text + suffix, style = style)
+    // System entries have empty text: show their kind code (the UI localizes it later).
+    val text = entry.text.ifBlank { "${entry.kind}: ${entry.source}" }
+    val check = entry.check?.let { " [check: $it]" }.orEmpty()
+    Text("m${entry.month}  $text$check", style = style)
 }
 
-@Composable
-internal fun ChapterPanel(
-    chapter: ChapterUi,
-    picked: Set<ActivityId>,
-    vm: GameViewModel,
-) {
-    when (chapter.phase) {
-        Phase.DECISIONS -> chapter.decision?.let { DecisionPanel(it, vm::choose) }
-        Phase.ACTIVITIES -> ActivitiesPanel(chapter, picked, vm::toggleActivity, vm::commit)
-        Phase.CLOSED ->
-            Button(onClick = vm::continueChapter, modifier = Modifier.fillMaxWidth()) {
-                Text("Continue")
-            }
-    }
+private fun ChoiceView.title(): String {
+    val base = label.ifBlank { id }
+    val chance = chance?.let { " (${it.chancePercent}%)" }.orEmpty()
+    return base + chance
 }
 
 @Composable
 internal fun DecisionPanel(
-    decision: DecisionUi,
-    onChoose: (EventId, ChoiceId) -> Unit,
+    decision: DecisionPrompt,
+    queued: Int,
+    onResolve: (decisionUid: String, choiceId: String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(decision.text, style = MaterialTheme.typography.titleMedium)
-        decision.choices.forEach { choice ->
-            Button(
-                onClick = { onChoose(decision.eventId, choice.id) },
-                enabled = choice.enabled,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(choice.text) }
-            val hint = choice.hint
-            if (!choice.enabled && hint != null) Text(hint, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-internal fun ActivitiesPanel(
-    chapter: ChapterUi,
-    picked: Set<ActivityId>,
-    onToggle: (ActivityId) -> Unit,
-    onCommit: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val head = decision.text.ifBlank { decision.kind.name }
         Text(
-            "Pick up to ${chapter.slots} activities (${picked.size}/${chapter.slots})",
+            if (queued > 0) "$head  (+$queued queued)" else head,
             style = MaterialTheme.typography.titleMedium,
         )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(150.dp),
-            modifier = Modifier.heightIn(max = 220.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            gridItems(chapter.activities, key = { it.id.id }) { activity ->
-                FilterChip(
-                    selected = activity.id in picked,
-                    onClick = { onToggle(activity.id) },
-                    enabled = activity.enabled,
-                    label = { Text(activity.name) },
-                )
-            }
+        decision.choices.forEach { choice ->
+            Button(
+                onClick = { onResolve(decision.uid, choice.id) },
+                enabled = choice.enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(choice.title()) }
+            val hint = choice.lockedHint
+            if (!choice.enabled && hint != null) Text(hint, style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = onCommit, modifier = Modifier.fillMaxWidth()) { Text("Commit chapter") }
     }
 }
 
